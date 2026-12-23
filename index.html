@@ -2225,7 +2225,7 @@ const live = (() => {
         if (gl && !gl.uploaded)
             upload();
         // 창이 열려 있으면 뒤쪽 장면은 쉬어 간다.
-        const front = views.filter(v => dlg.contains(v.canvas));
+        const front = dlg.open ? views.filter(v => dlg.contains(v.canvas)) : [];
         for (const v of front.length ? front : dlg.open ? [] : views)
             paint(v, now, dt);
         if(data.paused){running=false;return}
@@ -2235,6 +2235,7 @@ const live = (() => {
         running = true;
         requestAnimationFrame(frame);
     } }
+    dlg.addEventListener("close",wake);
     return {
         mount(box, a, mood) {
             if (!box?.querySelector)
