@@ -1822,19 +1822,22 @@ const POSE = [
 const GLOW = [['✦', '#fff2a8'], ['♥', '#ff8fa8'], ['✦', '#ffe08a'], ['✿', '#ffc2d4'], ['●', ''], ['♪', '#fff'], ['✿', '#ff9fbd'], ['●', '#fff6df'], ['❧', '#b9dd7a']];
 
 const live = (() => {
-    const N = 26, side = 560, views = [];
-    let gl, buffer, program, ready = 0, running = false;
+    const side = 560, views = [];
+    let N = 26, puppet, flat, gl, buffer, program, ready = 0, running = false;
     const cut = new Image(), back = new Image();
     cut.onload = back.onload = () => { if (++ready === 2)
         wake(); };
     function setup() {
         cut.src = ACTS_CUT;
         back.src = ACTS_BG;
-        const c = document.createElement('canvas');
+        const c = puppet = document.createElement('canvas');
         c.width = c.height = side;
         gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
-        if (!gl)
+        if (!gl) { // 그래픽 가속이 없으면 2D로 삼각형을 하나씩 그린다
+            N = 14;
+            flat = c.getContext('2d');
             return;
+        }
         const shader = (kind, code) => { let x = gl.createShader(kind); gl.shaderSource(x, code); gl.compileShader(x); gl.attachShader(program, x); };
         program = gl.createProgram();
         shader(gl.VERTEX_SHADER, 'attribute vec4 p;varying vec2 v;void main(){v=p.zw;gl_Position=vec4(p.x*2.-1.,1.-p.y*2.,0.,1.);}');
@@ -1878,6 +1881,8 @@ const live = (() => {
                 const qx = (X - foot[0]) * sx, qy = (Y - foot[1]) * sy;
                 points.push([foot[0] + x + qx * C - qy * S, foot[1] + y + qx * S + qy * C, (cell % 4 + .003 + u * .994) / 4, ((cell >> 2) + .003 + v * .994) / 3]);
             }
+        if (flat)
+            return triangles(points);
         let k = 0;
         for (let j = 0; j < N; j++)
             for (let i = 0; i < N; i++) {
@@ -1888,6 +1893,34 @@ const live = (() => {
             }
         gl.bufferData(gl.ARRAY_BUFFER, buffer, gl.DYNAMIC_DRAW);
         gl.drawArrays(gl.TRIANGLES, 0, N * N * 6);
+    }
+    function triangles(points) {
+        const W = cut.naturalWidth, H = cut.naturalHeight, z = points.map(p => [p[0] * side, p[1] * side, p[2] * W, p[3] * H]);
+        const draw = (a, b, c) => {
+            const [x0, y0, u0, v0] = a, [x1, y1, u1, v1] = b, [x2, y2, u2, v2] = c, d = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
+            const A = ((x1 - x0) * (v2 - v0) - (x2 - x0) * (v1 - v0)) / d, C = ((x2 - x0) * (u1 - u0) - (x1 - x0) * (u2 - u0)) / d;
+            const B = ((y1 - y0) * (v2 - v0) - (y2 - y0) * (v1 - v0)) / d, D = ((y2 - y0) * (u1 - u0) - (y1 - y0) * (u2 - u0)) / d;
+            if (abs(A * D - B * C) < .002)
+                return;
+            const mx = (x0 + x1 + x2) / 3, my = (y0 + y1 + y2) / 3; // 이음매가 보이지 않게 살짝 넓힌다
+            flat.save();
+            flat.beginPath();
+            for (const [x, y] of [a, b, c]) {
+                const l = Math.hypot(x - mx, y - my) || 1;
+                flat.lineTo(x + (x - mx) / l * 1.3, y + (y - my) / l * 1.3);
+            }
+            flat.clip();
+            flat.transform(A, B, C, D, x0 - A * u0 - C * v0, y0 - B * u0 - D * v0);
+            const u = Math.min(u0, u1, u2) - 2, v = Math.min(v0, v1, v2) - 2, w = Math.max(u0, u1, u2) + 2 - u, h = Math.max(v0, v1, v2) + 2 - v;
+            flat.drawImage(cut, u, v, w, h, u, v, w, h);
+            flat.restore();
+        };
+        for (let j = 0; j < N; j++)
+            for (let i = 0; i < N; i++) {
+                const a = j * (N + 1) + i;
+                draw(z[a], z[a + 1], z[a + N + 1]);
+                draw(z[a + 1], z[a + N + 2], z[a + N + 1]);
+            }
     }
     function dust(v, kind, n) { // 반짝이, 음표, 연기 뿌리기
         for (let i = 0; i < n; i++) {
@@ -1949,13 +1982,17 @@ const live = (() => {
             g.ellipse((foot[0] + (pose.x || 0)) * W, (foot[1] + .015) * W, .16 * W, .022 * W, 0, 0, PI * 2);
             g.fill();
         }
-        gl.viewport(0, 0, side, side);
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (flat)
+            flat.clearRect(0, 0, side, side);
+        else {
+            gl.viewport(0, 0, side, side);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+        }
         if (pose.boy)
             mesh(9, pose.boy, [.8, .84]);
         mesh(a, pose, foot);
-        g.drawImage(gl.canvas, 0, 0, W, W);
+        g.drawImage(puppet, 0, 0, W, W);
         if (pose.spark && !v.sparked)
             for (let i = 0; i < 9; i++) {
                 const r = random() * PI * 2;
@@ -2000,7 +2037,7 @@ const live = (() => {
                 views.splice(i, 1);
         if (!views.length)
             return running = false;
-        if (!gl.uploaded)
+        if (gl && !gl.uploaded)
             upload();
         // 창이 열려 있으면 뒤쪽 장면은 쉬어 간다.
         const front = views.filter(v => dlg.contains(v.canvas));
@@ -2008,7 +2045,7 @@ const live = (() => {
             paint(v, now, dt);
         requestAnimationFrame(frame);
     }
-    function wake() { if (!running && ready === 2 && views.length && gl) {
+    function wake() { if (!running && ready === 2 && views.length) {
         running = true;
         requestAnimationFrame(frame);
     } }
@@ -2018,8 +2055,6 @@ const live = (() => {
                 return null;
             if (!cut.src)
                 setup();
-            if (!gl)
-                return null;
             const canvas = document.createElement('canvas');
             canvas.width = canvas.height = side;
             canvas.className = 'live';
